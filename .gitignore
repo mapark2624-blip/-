@@ -13,3 +13,6 @@ data/*.db-shm
 shots/
 *.png
 !public/icons/*.png
+
+# 라이브 D1 백업 덤프 (개인정보 포함 → 저장소에 올리지 않음)
+backups/
