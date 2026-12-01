@@ -1,0 +1,17 @@
+{
+  "name": "yeoncha",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "개인 연차 관리 및 친구 공유 웹앱 (연차)",
+  "scripts": {
+    "start": "node --experimental-sqlite src/server.js",
+    "dev": "node --experimental-sqlite src/server.js",
+    "seed": "node --experimental-sqlite scripts/seed.js",
+    "reset": "rm -f data/app.db data/app.db-wal data/app.db-shm && node --experimental-sqlite scripts/seed.js",
+    "test": "node --experimental-sqlite tests/run.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
