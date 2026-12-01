@@ -2,10 +2,23 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
   <meta name="theme-color" content="#4f6ef7" />
+  <meta name="description" content="개인 연차·보상휴가·대체휴가를 관리하고 친구와 휴가 일정을 공유하는 앱" />
+
+  <!-- PWA -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="연차" />
+  <meta name="application-name" content="연차" />
+  <meta name="format-detection" content="telephone=no" />
+
   <title>연차 — 나의 휴가 관리</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌴</text></svg>" />
+
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" sizes="180x180" />
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
@@ -17,6 +30,15 @@
   </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
+
   <script type="module" src="/js/app.js"></script>
+  <script>
+    // 서비스 워커 등록 (PWA)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+      });
+    }
+  </script>
 </body>
 </html>

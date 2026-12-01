@@ -1,0 +1,46 @@
+{
+  "name": "연차 — 나의 휴가 관리",
+  "short_name": "연차",
+  "description": "개인 연차·보상휴가·대체휴가를 관리하고 친구와 휴가 일정을 공유하는 앱",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "theme_color": "#4f6ef7",
+  "background_color": "#f7f8fc",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "휴가 등록", "short_name": "등록", "url": "/usage/new" },
+    { "name": "내 달력", "short_name": "달력", "url": "/calendar" },
+    { "name": "친구", "short_name": "친구", "url": "/friends" }
+  ]
+}

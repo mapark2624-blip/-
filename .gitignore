@@ -5,6 +5,11 @@ data/*.db-shm
 *.log
 .DS_Store
 
-# 스크린샷/캡처 도구 산출물
+# wrangler 로컬 상태 (개발 D1)
+.wrangler/
+.dev.vars
+
+# 스크린샷/캡처 도구 산출물 (아이콘은 예외)
 shots/
 *.png
+!public/icons/*.png

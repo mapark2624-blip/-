@@ -1,7 +1,8 @@
-// 친구 관계 / 초대 / 공유 범위 / 읽기 전용 링크
-import { all, get, run, tx, randomToken, randomCode, hashPassword, verifyPassword } from '../db.js';
-import { nowISO, todayISO, diffDays, addDays, yearOf, isValidISO } from './dates.js';
-import { toDays } from './units.js';
+// 친구 관계 / 초대 / 공유 권한 / 읽기 전용 링크 (런타임 독립 / async)
+// - 권한 검사는 반드시 데이터 조회 계층(friendView)에서 수행한다. UI에만 의존하지 않는다.
+import { all, get, run, tx } from '../db/index.js';
+import { nowISO, todayISO, diffDays, addDays, isValidISO } from './dates.js';
+import { hashPassword, verifyPassword, randomToken, randomCode } from './crypto.js';
 import { computeBalances } from './engine.js';
 import { notify } from './notify.js';
 
@@ -22,22 +23,25 @@ export function defaultShare() {
   return { ...DEFAULT_SHARE };
 }
 
-export function getShare(ownerId, friendId) {
-  const row = get('SELECT * FROM share_settings WHERE owner_id = ? AND friend_id = ?', ownerId, friendId);
+export async function getShare(ownerId, friendId) {
+  const row = await get(
+    'SELECT * FROM sharing_permissions WHERE owner_id = ? AND friend_id = ?', ownerId, friendId
+  );
   if (!row) return { ...DEFAULT_SHARE, owner_id: ownerId, friend_id: friendId };
   return { ...DEFAULT_SHARE, ...row };
 }
 
-export function setShare(ownerId, friendId, patch) {
-  const base = getShare(ownerId, friendId);
+export async function setShare(ownerId, friendId, patch) {
+  const base = await getShare(ownerId, friendId);
   const next = { ...base };
   for (const f of SHARE_FIELDS) {
     if (patch[f.key] !== undefined) next[f.key] = patch[f.key] ? 1 : 0;
   }
-  run(
-    `INSERT INTO share_settings (owner_id, friend_id, show_total, show_by_type, show_used_this_year,
-      show_next_vacation, show_schedule, show_leave_type, show_reason, show_past)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const t = nowISO();
+  await run(
+    `INSERT INTO sharing_permissions (owner_id, friend_id, show_total, show_by_type, show_used_this_year,
+      show_next_vacation, show_schedule, show_leave_type, show_reason, show_past, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(owner_id, friend_id) DO UPDATE SET
        show_total = excluded.show_total,
        show_by_type = excluded.show_by_type,
@@ -46,9 +50,10 @@ export function setShare(ownerId, friendId, patch) {
        show_schedule = excluded.show_schedule,
        show_leave_type = excluded.show_leave_type,
        show_reason = excluded.show_reason,
-       show_past = excluded.show_past`,
+       show_past = excluded.show_past,
+       updated_at = excluded.updated_at`,
     ownerId, friendId, next.show_total, next.show_by_type, next.show_used_this_year,
-    next.show_next_vacation, next.show_schedule, next.show_leave_type, next.show_reason, next.show_past
+    next.show_next_vacation, next.show_schedule, next.show_leave_type, next.show_reason, next.show_past, t, t
   );
   return getShare(ownerId, friendId);
 }
@@ -58,71 +63,81 @@ export function pair(a, b) {
   return a < b ? [a, b] : [b, a];
 }
 
-export function areFriends(a, b) {
+export async function areFriends(a, b) {
   const [lo, hi] = pair(a, b);
-  const row = get("SELECT 1 AS ok FROM friendships WHERE user_low = ? AND user_high = ? AND status = 'accepted'", lo, hi);
+  const row = await get(
+    "SELECT 1 AS ok FROM friendships WHERE user_low = ? AND user_high = ? AND status = 'accepted'", lo, hi
+  );
   return !!row;
 }
 
-export function isBlocked(blockerId, targetId) {
-  return !!get('SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?', blockerId, targetId);
+export async function isBlocked(blockerId, targetId) {
+  return !!(await get('SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?', blockerId, targetId));
 }
 
-export function blockedEither(a, b) {
-  return isBlocked(a, b) || isBlocked(b, a);
+export async function blockedEither(a, b) {
+  return (await isBlocked(a, b)) || (await isBlocked(b, a));
 }
 
-export function friendIds(userId) {
-  const rows = all(
+export async function friendIds(userId) {
+  const rows = await all(
     `SELECT CASE WHEN user_low = ? THEN user_high ELSE user_low END AS fid
      FROM friendships WHERE (user_low = ? OR user_high = ?) AND status = 'accepted'`,
     userId, userId, userId
   );
-  return rows.map((r) => r.fid).filter((f) => !blockedEither(userId, f));
+  const out = [];
+  for (const r of rows) {
+    if (!(await blockedEither(userId, r.fid))) out.push(r.fid);
+  }
+  return out;
 }
 
-export function makeFriends(a, b, requestedBy) {
+export async function makeFriends(a, b, requestedBy) {
   const [lo, hi] = pair(a, b);
   const t = nowISO();
-  run(
-    `INSERT INTO friendships (user_low, user_high, status, requested_by, created_at, accepted_at)
+  await run(
+    `INSERT INTO friendships (user_low, user_high, status, requested_by, created_at, updated_at)
      VALUES (?, ?, 'accepted', ?, ?, ?)
-     ON CONFLICT(user_low, user_high) DO UPDATE SET status = 'accepted', accepted_at = excluded.accepted_at`,
+     ON CONFLICT(user_low, user_high) DO UPDATE SET status = 'accepted', updated_at = excluded.updated_at`,
     lo, hi, requestedBy, t, t
   );
-  // 기본 공유 범위 생성 (양방향)
-  if (!get('SELECT 1 AS x FROM share_settings WHERE owner_id = ? AND friend_id = ?', a, b)) {
-    setShare(a, b, DEFAULT_SHARE);
+  if (!(await get('SELECT 1 AS x FROM sharing_permissions WHERE owner_id = ? AND friend_id = ?', a, b))) {
+    await setShare(a, b, DEFAULT_SHARE);
   }
-  if (!get('SELECT 1 AS x FROM share_settings WHERE owner_id = ? AND friend_id = ?', b, a)) {
-    setShare(b, a, DEFAULT_SHARE);
+  if (!(await get('SELECT 1 AS x FROM sharing_permissions WHERE owner_id = ? AND friend_id = ?', b, a))) {
+    await setShare(b, a, DEFAULT_SHARE);
   }
-  // 보낸 요청 정리
-  run(
+  await run(
     `UPDATE friend_requests SET status = 'accepted', responded_at = ?
      WHERE status = 'pending' AND ((from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?))`,
     t, a, b, b, a
   );
 }
 
-export function removeFriend(a, b) {
+export async function removeFriend(a, b) {
   const [lo, hi] = pair(a, b);
-  run('DELETE FROM friendships WHERE user_low = ? AND user_high = ?', lo, hi);
-  run('DELETE FROM share_settings WHERE (owner_id = ? AND friend_id = ?) OR (owner_id = ? AND friend_id = ?)', a, b, b, a);
+  await run('DELETE FROM friendships WHERE user_low = ? AND user_high = ?', lo, hi);
+  // 공유 권한 즉시 제거 → 양방향 열람 차단
+  await run(
+    'DELETE FROM sharing_permissions WHERE (owner_id = ? AND friend_id = ?) OR (owner_id = ? AND friend_id = ?)',
+    a, b, b, a
+  );
 }
 
 /* ---------------- 초대 ---------------- */
-export function createInvite(userId, { expires_in_days = 7 } = {}) {
+export async function createInvite(userId, { expires_in_days = 7 } = {}) {
   let code = randomCode(6);
   let guard = 0;
-  while (get('SELECT 1 AS x FROM invites WHERE code = ?', code) && guard++ < 20) code = randomCode(6);
+  while ((await get('SELECT 1 AS x FROM friend_invites WHERE code = ?', code)) && guard++ < 20) {
+    code = randomCode(6);
+  }
   const token = randomToken(18);
   const expires = expires_in_days ? addDays(todayISO(), Number(expires_in_days)) : null;
-  const res = run(
-    `INSERT INTO invites (user_id, code, token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
+  const res = await run(
+    'INSERT INTO friend_invites (user_id, code, token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
     userId, code, token, expires, nowISO()
   );
-  return get('SELECT * FROM invites WHERE id = ?', Number(res.lastInsertRowid));
+  return get('SELECT * FROM friend_invites WHERE id = ?', Number(res.lastInsertRowid));
 }
 
 export function inviteStatus(inv, asOf = todayISO()) {
@@ -132,28 +147,28 @@ export function inviteStatus(inv, asOf = todayISO()) {
   return 'active';
 }
 
-export function revokeInvite(userId, inviteId) {
-  const inv = get('SELECT * FROM invites WHERE id = ? AND user_id = ?', inviteId, userId);
+export async function revokeInvite(userId, inviteId) {
+  const inv = await get('SELECT * FROM friend_invites WHERE id = ? AND user_id = ?', inviteId, userId);
   if (!inv) return false;
-  run('UPDATE invites SET revoked_at = ? WHERE id = ?', nowISO(), inviteId);
+  await run('UPDATE friend_invites SET revoked_at = ? WHERE id = ?', nowISO(), inviteId);
   return true;
 }
 
-export function resolveInvite({ token, code }) {
+export async function resolveInvite({ token, code }) {
   const inv = token
-    ? get('SELECT * FROM invites WHERE token = ?', token)
+    ? await get('SELECT * FROM friend_invites WHERE token = ?', token)
     : code
-      ? get('SELECT * FROM invites WHERE upper(code) = upper(?)', code)
+      ? await get('SELECT * FROM friend_invites WHERE upper(code) = upper(?)', code)
       : null;
   if (!inv) return { ok: false, reason: 'not_found' };
   const status = inviteStatus(inv);
-  const owner = get('SELECT id, nickname, avatar FROM users WHERE id = ?', inv.user_id);
+  const owner = await get('SELECT id, nickname, avatar FROM users WHERE id = ?', inv.user_id);
   return { ok: status === 'active', status, invite: inv, owner };
 }
 
-/** 초대 수락 → 친구 요청 → 즉시 연결 */
-export function acceptInvite(userId, { token, code }) {
-  const r = resolveInvite({ token, code });
+/** 초대 수락 → 친구 연결 */
+export async function acceptInvite(userId, { token, code }) {
+  const r = await resolveInvite({ token, code });
   if (!r.ok) {
     const err = new Error(
       r.status === 'expired' ? '만료된 초대입니다.'
@@ -172,63 +187,64 @@ export function acceptInvite(userId, { token, code }) {
     err.code = 'SELF_INVITE';
     throw err;
   }
-  if (blockedEither(owner.id, userId)) {
+  if (await blockedEither(owner.id, userId)) {
     const err = new Error('차단된 사용자와는 친구가 될 수 없습니다.');
     err.status = 403;
     err.code = 'BLOCKED';
     throw err;
   }
   const inv = r.invite;
-  tx(() => {
-    run('UPDATE invites SET used_at = ?, used_by = ? WHERE id = ? AND used_at IS NULL', nowISO(), userId, inv.id);
-    makeFriends(owner.id, userId, owner.id);
-    // 보낸 요청 기록 남기기 (요청함 UI 용)
-    run(
+  await tx(async () => {
+    await run('UPDATE friend_invites SET used_at = ?, used_by = ? WHERE id = ? AND used_at IS NULL', nowISO(), userId, inv.id);
+    await makeFriends(owner.id, userId, owner.id);
+    await run(
       `INSERT INTO friend_requests (from_user, to_user, invite_id, status, created_at, responded_at)
        VALUES (?, ?, ?, 'accepted', ?, ?)`,
       owner.id, userId, inv.id, nowISO(), nowISO()
     );
   });
-  if (get('SELECT 1 AS x FROM friendships WHERE user_low = ? AND user_high = ?', ...pair(owner.id, userId))) {
-    // 이미 친구라면 알림만 생략
-  }
-  notify(userId, 'friend_accepted', '친구가 연결됐어요', `${owner.nickname}님과 친구가 되었습니다.`, `friend:${owner.id}:${userId}`);
-  notify(owner.id, 'friend_accepted', '친구 요청이 수락됐어요', `${get('SELECT nickname FROM users WHERE id = ?', userId)?.nickname}님이 초대를 수락했습니다.`, `friend:${userId}:${owner.id}`);
+  const me = await get('SELECT nickname FROM users WHERE id = ?', userId);
+  await notify(userId, 'friend_accepted', '친구가 연결됐어요', `${owner.nickname}님과 친구가 되었습니다.`, `friend:${owner.id}:${userId}`);
+  await notify(owner.id, 'friend_accepted', '친구 요청이 수락됐어요', `${me?.nickname}님이 초대를 수락했습니다.`, `friend:${userId}:${owner.id}`);
   return owner;
 }
 
 /* ---------------- 차단 ---------------- */
-export function blockUser(userId, targetId) {
-  run('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)', userId, targetId, nowISO());
-  removeFriend(userId, targetId);
-  // 내가 보낸/받은 대기 요청도 정리
-  run(
+export async function blockUser(userId, targetId) {
+  await run(
+    'INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
+    userId, targetId, nowISO()
+  );
+  await removeFriend(userId, targetId);
+  await run(
     `UPDATE friend_requests SET status = 'canceled', responded_at = ?
      WHERE status = 'pending' AND ((from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?))`,
     nowISO(), userId, targetId, targetId, userId
   );
 }
 
-export function unblockUser(userId, targetId) {
-  run('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?', userId, targetId);
+export async function unblockUser(userId, targetId) {
+  await run('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?', userId, targetId);
 }
 
-/* ---------------- 친구에게 보이는 뷰 (권한 검사 후 데이터 반환) ---------------- */
-export function friendView(viewerId, ownerId, asOf = todayISO()) {
-  if (!areFriends(viewerId, ownerId)) return null;
-  if (blockedEither(viewerId, ownerId)) return null;
-  const owner = get('SELECT id, nickname, avatar FROM users WHERE id = ?', ownerId);
+/* ---------------- 친구에게 보이는 뷰 (권한 강제) ---------------- */
+export async function friendView(viewerId, ownerId, asOf = todayISO()) {
+  if (!(await areFriends(viewerId, ownerId))) return null;
+  if (await blockedEither(viewerId, ownerId)) return null;
+  const owner = await get('SELECT id, nickname, avatar FROM users WHERE id = ?', ownerId);
   if (!owner) return null;
-  const share = getShare(ownerId, viewerId);
-  const balances = computeBalances(ownerId, asOf);
+  const share = await getShare(ownerId, viewerId);
+  const balances = await computeBalances(ownerId, asOf);
 
-  const usages = all(
-    `SELECT * FROM usages WHERE user_id = ? AND is_summary = 0 AND share_calendar = 1 AND start_date >= ? ORDER BY start_date ASC`,
+  const usages = await all(
+    `SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0 AND share_calendar = 1 AND start_date >= ? ORDER BY start_date ASC`,
     ownerId, addDays(asOf, -400)
   );
-  const nextVacation = all(
-    'SELECT * FROM usages WHERE user_id = ? AND is_summary = 0 ORDER BY start_date ASC', ownerId
-  ).find((u) => diffDays(u.start_date, asOf) <= 0 && diffDays(asOf, u.end_date) <= 0) || null;
+  const allUsages = await all(
+    'SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0 ORDER BY start_date ASC', ownerId
+  );
+  // '다음 휴가' = 오늘이 속했거나 앞으로 예정된 휴가 중 가장 가까운 것
+  const nextVacation = allUsages.find((u) => diffDays(u.end_date, asOf) <= 0) || null;
 
   const view = {
     id: owner.id,
@@ -244,13 +260,15 @@ export function friendView(viewerId, ownerId, asOf = todayISO()) {
       units: nextVacation.units,
       leave_type: share.show_leave_type ? nextVacation.leave_type : null,
       reason: share.show_reason ? nextVacation.reason : null,
+      // 메모는 어떤 경우에도 공유하지 않는다
     } : null,
     schedules: [],
   };
 
   if (share.show_schedule) {
     view.schedules = usages
-      .filter((u) => share.show_past || diffDays(asOf, u.end_date) <= 0)
+      // 과거 내역 공개를 켜지 않았다면 '오늘 이후(진행 중 포함)' 일정만 보여준다.
+      .filter((u) => share.show_past || diffDays(asOf, u.end_date) >= 0)
       .map((u) => {
         let working = [];
         try { working = JSON.parse(u.working_dates); } catch { working = []; }
@@ -269,15 +287,15 @@ export function friendView(viewerId, ownerId, asOf = todayISO()) {
   return view;
 }
 
-/** 친구 공유 달력용: 내 일정 + 친구 일정 + 겹치는 날 */
-export function sharedCalendar(userId, friendIdList, month) {
+/** 친구 공유 달력: 내 일정 + 친구 일정 + 겹치는 날 */
+export async function sharedCalendar(userId, friendIdList, month) {
   const [y, m] = month.split('-').map(Number);
   const start = `${month}-01`;
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const end = `${month}-${String(daysInMonth).padStart(2, '0')}`;
 
   const mine = [];
-  const myUsages = all('SELECT * FROM usages WHERE user_id = ? AND is_summary = 0', userId);
+  const myUsages = await all('SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0', userId);
   for (const u of myUsages) {
     let working = [];
     try { working = JSON.parse(u.working_dates); } catch { working = []; }
@@ -290,7 +308,7 @@ export function sharedCalendar(userId, friendIdList, month) {
 
   const friends = [];
   for (const fid of friendIdList) {
-    const fv = friendView(userId, fid);
+    const fv = await friendView(userId, fid);
     if (!fv) continue;
     const entries = [];
     for (const s of fv.schedules) {
@@ -303,38 +321,33 @@ export function sharedCalendar(userId, friendIdList, month) {
     friends.push({ id: fv.id, nickname: fv.nickname, avatar: fv.avatar, entries });
   }
 
-  // 겹치는 날
   const myDates = new Set(mine.map((e) => e.date));
   const together = [];
-  const dayMap = new Map();
-  for (let i = 0; i < daysInMonth; i++) dayMap.set(`${month}-${String(i + 1).padStart(2, '0')}`, []);
   for (const f of friends) {
     for (const e of f.entries) {
-      if (!dayMap.has(e.date)) continue;
-      dayMap.get(e.date).push(f.id);
-      if (myDates.has(e.date)) {
-        if (!together.find((t) => t.date === e.date)) together.push({ date: e.date, friend_ids: [] });
-        const t = together.find((x) => x.date === e.date);
-        if (!t.friend_ids.includes(f.id)) t.friend_ids.push(f.id);
-      }
+      if (!myDates.has(e.date)) continue;
+      let t = together.find((x) => x.date === e.date);
+      if (!t) { t = { date: e.date, friend_ids: [] }; together.push(t); }
+      if (!t.friend_ids.includes(f.id)) t.friend_ids.push(f.id);
     }
   }
+  together.sort((a, b) => (a.date < b.date ? -1 : 1));
 
   return { month, start, end, mine, friends, together };
 }
 
 /** 함께 쉴 수 있는 날짜 찾기 */
-export function findTogetherDates(userId, friendIdList, from = todayISO(), days = 90) {
+export async function findTogetherDates(userId, friendIdList, from = todayISO(), days = 90) {
   const to = addDays(from, days);
   const myDates = new Set();
-  for (const u of all('SELECT * FROM usages WHERE user_id = ? AND is_summary = 0', userId)) {
+  for (const u of await all('SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0', userId)) {
     let w = [];
     try { w = JSON.parse(u.working_dates); } catch { w = []; }
     for (const d of w) myDates.add(d);
   }
   const result = [];
   for (const fid of friendIdList) {
-    const fv = friendView(userId, fid);
+    const fv = await friendView(userId, fid);
     if (!fv) continue;
     for (const s of fv.schedules) {
       for (const d of s.working_dates || []) {
@@ -351,8 +364,8 @@ export function findTogetherDates(userId, friendIdList, from = todayISO(), days 
 }
 
 /** 내 휴가 중 친구가 쉬는 날 (나 기준) */
-export function friendUsageOnMyDates(userId, friendIdsList) {
-  const mine = all('SELECT * FROM usages WHERE user_id = ? AND is_summary = 0', userId);
+export async function friendUsageOnMyDates(userId, friendIdsList) {
+  const mine = await all('SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0', userId);
   const myDates = new Set();
   for (const u of mine) {
     let w = [];
@@ -361,7 +374,7 @@ export function friendUsageOnMyDates(userId, friendIdsList) {
   }
   const out = [];
   for (const fid of friendIdsList) {
-    const fv = friendView(userId, fid);
+    const fv = await friendView(userId, fid);
     if (!fv) continue;
     const dates = [];
     for (const s of fv.schedules) for (const d of s.working_dates || []) if (myDates.has(d)) dates.push(d);
@@ -371,41 +384,41 @@ export function friendUsageOnMyDates(userId, friendIdsList) {
 }
 
 /* ---------------- 읽기 전용 공유 링크 ---------------- */
-export function createShareLink(userId, input) {
+export async function createShareLink(userId, input) {
   const token = randomToken(24);
   const expires = input.expires_at && isValidISO(input.expires_at) ? input.expires_at : null;
-  const pwHash = input.password ? hashPassword(input.password) : null;
-  const res = run(
-    `INSERT INTO share_links (user_id, token, password_hash, expires_at, paused, show_total, show_next_vacation,
-      show_schedule, created_at)
-     VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-    userId, token,
-    pwHash, expires,
+  const pwHash = input.password ? await hashPassword(input.password) : null;
+  const t = nowISO();
+  const res = await run(
+    `INSERT INTO readonly_share_links (user_id, token, password_hash, expires_at, paused, show_total,
+      show_next_vacation, show_schedule, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    userId, token, pwHash, expires,
     input.show_total === false ? 0 : 1,
     input.show_next_vacation === false ? 0 : 1,
     input.show_schedule === false ? 0 : 1,
-    nowISO()
+    t, t
   );
-  return get('SELECT * FROM share_links WHERE id = ?', Number(res.lastInsertRowid));
+  return get('SELECT * FROM readonly_share_links WHERE id = ?', Number(res.lastInsertRowid));
 }
 
-export function revokeShareLink(userId, id, hard = false) {
-  const link = get('SELECT * FROM share_links WHERE id = ? AND user_id = ?', id, userId);
+export async function revokeShareLink(userId, id, hard = false) {
+  const link = await get('SELECT * FROM readonly_share_links WHERE id = ? AND user_id = ?', id, userId);
   if (!link) return false;
-  if (hard) run('DELETE FROM share_links WHERE id = ?', id);
-  else run('UPDATE share_links SET revoked_at = ? WHERE id = ?', nowISO(), id);
+  if (hard) await run('DELETE FROM readonly_share_links WHERE id = ?', id);
+  else await run('UPDATE readonly_share_links SET revoked_at = ?, updated_at = ? WHERE id = ?', nowISO(), nowISO(), id);
   return true;
 }
 
-export function toggleShareLink(userId, id, paused) {
-  const link = get('SELECT * FROM share_links WHERE id = ? AND user_id = ?', id, userId);
+export async function toggleShareLink(userId, id, paused) {
+  const link = await get('SELECT * FROM readonly_share_links WHERE id = ? AND user_id = ?', id, userId);
   if (!link) return false;
-  run('UPDATE share_links SET paused = ? WHERE id = ?', paused ? 1 : 0, id);
+  await run('UPDATE readonly_share_links SET paused = ?, updated_at = ? WHERE id = ?', paused ? 1 : 0, nowISO(), id);
   return true;
 }
 
-export function publicShareView(token, password, asOf = todayISO()) {
-  const link = get('SELECT * FROM share_links WHERE token = ?', token);
+export async function publicShareView(token, password, asOf = todayISO()) {
+  const link = await get('SELECT * FROM readonly_share_links WHERE token = ?', token);
   if (!link) return { ok: false, status: 'not_found', message: '링크를 찾을 수 없습니다.' };
   if (link.revoked_at) return { ok: false, status: 'revoked', message: '삭제된 링크입니다.' };
   if (link.paused) return { ok: false, status: 'paused', message: '공유가 일시 중지된 링크입니다.' };
@@ -414,18 +427,20 @@ export function publicShareView(token, password, asOf = todayISO()) {
   }
   if (link.password_hash) {
     if (!password) return { ok: false, status: 'password_required', message: '비밀번호가 필요합니다.' };
-    if (!verifyPassword(password, link.password_hash)) {
+    if (!(await verifyPassword(password, link.password_hash))) {
       return { ok: false, status: 'wrong_password', message: '비밀번호가 올바르지 않습니다.' };
     }
   }
-  const owner = get('SELECT id, nickname, avatar FROM users WHERE id = ?', link.user_id);
-  const balances = computeBalances(link.user_id, asOf);
-  const upcoming = all(
-    'SELECT * FROM usages WHERE user_id = ? AND is_summary = 0 AND share_calendar = 1 ORDER BY start_date ASC',
+  const owner = await get('SELECT id, nickname, avatar FROM users WHERE id = ?', link.user_id);
+  if (!owner) return { ok: false, status: 'not_found', message: '사용자를 찾을 수 없습니다.' };
+  const balances = await computeBalances(link.user_id, asOf);
+  const upcoming = (await all(
+    'SELECT * FROM leave_usage WHERE user_id = ? AND is_summary = 0 AND share_calendar = 1 ORDER BY start_date ASC',
     link.user_id
-  ).filter((u) => diffDays(asOf, u.end_date) <= 0);
+  )).filter((u) => diffDays(u.end_date, asOf) <= 0);
   const next = upcoming[0] || null;
 
+  // 메모·개인 사유는 어떤 설정에서도 노출하지 않는다
   const schedules = link.show_schedule
     ? upcoming.slice(0, 20).map((u) => {
       let w = [];

@@ -1,20 +1,25 @@
 {
   "name": "yeoncha",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "개인 연차 관리 및 친구 공유 웹앱 (연차)",
+  "description": "개인 연차 관리 및 친구 공유 모바일 웹앱 (PWA) — Cloudflare Worker + D1",
   "scripts": {
-    "start": "node --experimental-sqlite src/server.js",
-    "dev": "node --experimental-sqlite src/server.js",
-    "seed": "node --experimental-sqlite scripts/seed.js",
-    "reset": "rm -f data/app.db data/app.db-wal data/app.db-shm && node --experimental-sqlite scripts/seed.js",
-    "test": "node --experimental-sqlite tests/run.js"
+    "dev": "node src/server.js",
+    "db:seed": "node scripts/seed.js",
+    "db:reset": "rm -f data/app.db data/app.db-wal data/app.db-shm && node scripts/seed.js",
+    "test": "node tests/run.js",
+    "test:api": "node tests/api.js",
+    "migrate:local": "wrangler d1 migrations apply yeoncha-db --local",
+    "migrate:remote": "wrangler d1 migrations apply yeoncha-db --remote",
+    "cf:dev": "wrangler dev --port 8787",
+    "cf:deploy": "wrangler deploy"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "playwright": "^1.49.1"
+    "playwright": "^1.49.1",
+    "wrangler": "^4.42.0"
   }
 }

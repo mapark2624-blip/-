@@ -1,6 +1,7 @@
 // 앱 내부 알림 — 종류별 on/off 를 존중한다.
-import { all, get, run } from '../db.js';
-import { nowISO } from './dates.js';
+import { all, get, run } from '../db/index.js';
+import { nowISO, todayISO, diffDays } from './dates.js';
+import { toDays } from './units.js';
 
 export const NOTIFICATION_TYPES = [
   { type: 'accrual_monthly', label: '월별 연차 자동 지급', desc: '매월 연차가 자동 지급될 때 알려드려요.' },
@@ -13,20 +14,20 @@ export const NOTIFICATION_TYPES = [
   { type: 'friend_same_day', label: '함께 쉬는 날', desc: '친구와 같은 날 휴가가 겹치면 알려드려요.' },
 ];
 
-export function isEnabled(userId, type) {
-  const row = get('SELECT enabled FROM notification_settings WHERE user_id = ? AND type = ?', userId, type);
+export async function isEnabled(userId, type) {
+  const row = await get('SELECT enabled FROM notification_settings WHERE user_id = ? AND type = ?', userId, type);
   if (!row) return true;
   return !!row.enabled;
 }
 
-export function notify(userId, type, title, body = '', dedupeKey = null) {
-  if (!isEnabled(userId, type)) return null;
+export async function notify(userId, type, title, body = '', dedupeKey = null) {
+  if (!(await isEnabled(userId, type))) return null;
   if (dedupeKey) {
-    const dup = get('SELECT id FROM notifications WHERE user_id = ? AND dedupe_key = ?', userId, dedupeKey);
+    const dup = await get('SELECT id FROM notifications WHERE user_id = ? AND dedupe_key = ?', userId, dedupeKey);
     if (dup) return dup.id;
   }
   try {
-    const res = run(
+    const res = await run(
       `INSERT INTO notifications (user_id, type, title, body, dedupe_key, read_at, created_at)
        VALUES (?, ?, ?, ?, ?, NULL, ?)`,
       userId, type, title, body, dedupeKey, nowISO()
@@ -37,17 +38,26 @@ export function notify(userId, type, title, body = '', dedupeKey = null) {
   }
 }
 
-/** 만료 임박 휴가 알림 (하루 1회, 중복 방지) */
-export function notifyExpiringSoon(userId, expiringSoon) {
+/** 만료 임박 휴가 알림 (중복 방지 키 사용) */
+export async function notifyExpiringSoon(userId, expiringSoon, asOf = todayISO()) {
   for (const g of expiringSoon || []) {
-    const key = `expiry:${g.id}:${g.expires_on}`;
-    const days = Math.round((Date.parse(g.expires_on) - Date.parse(new Date().toISOString().slice(0, 10))) / 86400000);
-    if (days < 0 || days > 30) continue;
-    notify(userId, 'expiry_soon', '휴가 만료가 가까워요',
-      `${g.expires_on} 에 ${Math.round((g.available_units / 4) * 100) / 100}일 휴가가 만료됩니다.`, key);
+    if (!g.expires_on || !(g.available_units > 0)) continue;
+    const remain = diffDays(asOf, g.expires_on);
+    if (remain < 0 || remain > 30) continue;
+    await notify(
+      userId, 'expiry_soon', '휴가 만료가 가까워요',
+      `${g.expires_on} 에 ${toDays(g.available_units)}일 휴가가 만료됩니다.`,
+      `expiry:${g.id}:${g.expires_on}`
+    );
   }
 }
 
-export function markAllRead(userId) {
-  run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', nowISO(), userId);
+export async function markAllRead(userId) {
+  await run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', nowISO(), userId);
+}
+
+export async function listNotificationSettings(userId) {
+  const rows = await all('SELECT type, enabled FROM notification_settings WHERE user_id = ?', userId);
+  const map = new Map(rows.map((r) => [r.type, !!r.enabled]));
+  return NOTIFICATION_TYPES.map((t) => ({ ...t, enabled: map.has(t.type) ? map.get(t.type) : true }));
 }

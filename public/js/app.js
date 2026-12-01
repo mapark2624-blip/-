@@ -48,14 +48,14 @@ const NAV_SECTIONS = [
   },
 ];
 
-/* 모바일 하단 탭 — 4개 탭 + 중앙 등록 버튼 */
+/* 모바일 하단 탭 — 홈 / 달력 / (등록) / 친구 / 설정 */
 const BOTTOM_NAV_LEFT = [
   { path: '/', icon: '🏠', label: '홈' },
   { path: '/calendar', icon: '📅', label: '달력' },
 ];
 const BOTTOM_NAV_RIGHT = [
   { path: '/friends', icon: '👥', label: '친구' },
-  { path: '/ledger', icon: '🧾', label: '내역' },
+  { path: '/settings', icon: '⚙️', label: '설정' },
 ];
 
 const TITLES = {
