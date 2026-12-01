@@ -21,6 +21,9 @@ export async function render(ctx) {
     allow_negative: s.allow_negative ?? true,
     exclude_holidays: s.exclude_holidays ?? true,
     expiry_mode: s.expiry_mode || 'anniversary',
+    carry_over_enabled: !!s.carryover_enabled,
+    carry_over_months: s.carryover_months ?? 12,
+    carry_over_max_days: days(s.carryover_max_units || 0),
   };
 
   body.innerHTML = `
@@ -141,6 +144,43 @@ export async function render(ctx) {
             </div>
           </div>
 
+          <div class="card">
+            <div class="section-head"><h2>이월</h2>
+              <span class="tiny dim">올해 못 쓴 연차를 내년으로 넘길지</span></div>
+            <div class="switch-row">
+              <div class="label">
+                <div class="t">미사용 연차 이월</div>
+                <div class="d">${state.carry_over_enabled
+                  ? '올해 남은 연차를 다음 해로 넘겨요'
+                  : '남은 연차는 만료 기준일에 소멸해요'}</div>
+              </div>
+              <button type="button" class="switch ${state.carry_over_enabled ? 'on' : ''}" data-sw="carry_over_enabled"></button>
+            </div>
+            <div id="carry-opts" class="${state.carry_over_enabled ? '' : 'hide'}">
+              <div class="field-row">
+                <div class="field">
+                  <label>이월 한도 (선택)</label>
+                  <div class="input-suffix">
+                    <input class="input" name="carry_over_max_days" type="number" step="0.25" min="0" value="${state.carry_over_max_days}" />
+                    <span class="suffix">일</span>
+                  </div>
+                  <div class="hint">0이면 한도 없이 전부 이월돼요</div>
+                </div>
+                <div class="field">
+                  <label>이월분 소멸 기한</label>
+                  <select class="select" name="carry_over_months">
+                    <option value="3" ${Number(state.carry_over_months) === 3 ? 'selected' : ''}>3개월 뒤 소멸</option>
+                    <option value="6" ${Number(state.carry_over_months) === 6 ? 'selected' : ''}>6개월 뒤 소멸</option>
+                    <option value="12" ${Number(state.carry_over_months) === 12 ? 'selected' : ''}>1년 뒤 소멸</option>
+                    <option value="24" ${Number(state.carry_over_months) === 24 ? 'selected' : ''}>2년 뒤 소멸</option>
+                    <option value="0" ${Number(state.carry_over_months) === 0 ? 'selected' : ''}>소멸 없음</option>
+                  </select>
+                  <div class="hint">이월된 연차는 이 기간이 지나면 소멸해요</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="banner info mt-12"><span class="ico">💡</span>
             <div>나중에 <b>지급 방식 변경</b>에서 언제든 바꿀 수 있고, 변경 이력도 자동으로 남아요.</div></div>
 
@@ -186,6 +226,12 @@ export async function render(ctx) {
       const k = sw.dataset.sw;
       state[k] = !state[k];
       sw.classList.toggle('on', state[k]);
+      if (k === 'carry_over_enabled') {
+        const opts = qs('#carry-opts', body);
+        if (opts) opts.classList.toggle('hide', !state[k]);
+        const d = sw.closest('.switch-row')?.querySelector('.d');
+        if (d) d.textContent = state[k] ? '올해 남은 연차를 다음 해로 넘겨요' : '남은 연차는 만료 기준일에 소멸해요';
+      }
     }
   });
 
@@ -198,6 +244,10 @@ export async function render(ctx) {
       avatar,
       allow_negative: state.allow_negative,
       exclude_holidays: state.exclude_holidays,
+      // 이월 / 소멸
+      carry_over_enabled: !!state.carry_over_enabled,
+      carry_over_max_days: state.carry_over_enabled ? Number(fd.get('carry_over_max_days') || 0) : 0,
+      carry_over_months: state.carry_over_enabled ? Number(fd.get('carry_over_months') || 12) : 12,
     };
     if (!payload.nickname) { toast('이름을 입력해주세요.', 'err'); return; }
 

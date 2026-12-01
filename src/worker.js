@@ -2,7 +2,7 @@
 // 바인딩: DB (D1), ASSETS (정적 자산)
 import { setDriver } from './db/index.js';
 import { createD1Driver } from './db/d1.js';
-import { SCHEMA_SQL, splitStatements } from './db/schema.js';
+import { SCHEMA_SQL, splitStatements, applyColumnPatches } from './db/schema.js';
 import { handleApi } from './app.js';
 import { holidayRows } from './lib/seed.js';
 import { runAutoAccrual } from './lib/engine.js';
@@ -20,6 +20,8 @@ async function ensureBootstrapped(env) {
       if (!/already exists/i.test(String(e?.message || ''))) throw e;
     }
   }
+  // 뒤늦게 추가된 컬럼(이월 설정) 반영 — 이미 있으면 건너뛴다
+  await applyColumnPatches((stmt) => env.DB.prepare(stmt).run());
   const countRes = await env.DB.prepare('SELECT COUNT(*) AS c FROM holidays').all();
   const c = Number((countRes.results && countRes.results[0] && countRes.results[0].c) || 0);
   if (c === 0) {

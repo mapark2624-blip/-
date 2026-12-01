@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { setDriver } from './db/index.js';
 import { createNodeDriver } from './db/node.js';
-import { SCHEMA_SQL, splitStatements } from './db/schema.js';
+import { SCHEMA_SQL, splitStatements, applyColumnPatches } from './db/schema.js';
 import { handleApi } from './app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +27,12 @@ for (const stmt of splitStatements(SCHEMA_SQL)) {
     if (!/already exists/i.test(e.message)) throw e;
   }
 }
+// 뒤늦게 추가된 컬럼(이월 설정) 반영 — 이미 있으면 건너뛴다
+await applyColumnPatches((stmt) => {
+  try { driver.raw.exec(stmt); } catch (e) {
+    if (!/duplicate column name|already exists/i.test(String(e?.message || ''))) throw e;
+  }
+});
 
 if (process.env.SEED_ON_START !== '0') {
   const { ensureSeed } = await import('./lib/seed.js');

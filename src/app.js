@@ -198,6 +198,9 @@ on('POST', '/api/onboarding', async (ctx) => {
   const currentBalance = clampUnits(b.current_balance_days ?? 0, '현재 보유 연차');
   const usedThisYear = clampUnits(b.used_days ?? 0, '올해 사용한 연차');
   const expiryMode = ['year_end', 'anniversary', 'none'].includes(b.expiry_mode) ? b.expiry_mode : 'anniversary';
+  const carryEnabled = b.carry_over_enabled ? 1 : 0;
+  const carryMonths = Math.max(0, Math.min(num(b.carry_over_months, 12), 60));
+  const carryMaxUnits = carryEnabled ? Math.max(0, clampUnits(b.carry_over_max_days ?? 0, '이월 한도')) : 0;
   const allowNegative = b.allow_negative === false ? 0 : 1;
   const excludeHolidays = b.exclude_holidays === false ? 0 : 1;
 
@@ -207,10 +210,11 @@ on('POST', '/api/onboarding', async (ctx) => {
       nickname, avatar, t, userId);
     await run(
       `UPDATE leave_policies SET accrual_type = ?, monthly_units = ?, monthly_day = ?, yearly_units = ?,
-        yearly_date = ?, start_date = ?, expiry_mode = ?, allow_negative = ?, exclude_holidays = ?, updated_at = ?
+        yearly_date = ?, start_date = ?, expiry_mode = ?, allow_negative = ?, exclude_holidays = ?,
+        carryover_enabled = ?, carryover_max_units = ?, carryover_months = ?, updated_at = ?
        WHERE user_id = ?`,
       accrualType, monthlyUnits, monthlyDay, yearlyUnits, yearlyDate, startDate, expiryMode,
-      allowNegative, excludeHolidays, t, userId
+      allowNegative, excludeHolidays, carryEnabled, carryMaxUnits, carryMonths, t, userId
     );
     await run('DELETE FROM leave_policy_periods WHERE user_id = ?', userId);
     await run(
@@ -274,6 +278,13 @@ on('PUT', '/api/settings', async (ctx) => {
   const allowNegative = b.allow_negative === undefined ? s.allow_negative : (b.allow_negative ? 1 : 0);
   const excludeHolidays = b.exclude_holidays === undefined ? s.exclude_holidays : (b.exclude_holidays ? 1 : 0);
   const expiryMode = ['year_end', 'anniversary', 'none'].includes(b.expiry_mode) ? b.expiry_mode : s.expiry_mode;
+  const carryEnabled = b.carry_over_enabled === undefined ? Number(s.carryover_enabled) : (b.carry_over_enabled ? 1 : 0);
+  const carryMonths = b.carry_over_months === undefined
+    ? Number(s.carryover_months ?? 12)
+    : Math.max(0, Math.min(num(b.carry_over_months, 12), 60));
+  const carryMaxUnits = b.carry_over_max_days === undefined
+    ? Number(s.carryover_max_units || 0)
+    : (carryEnabled ? Math.max(0, clampUnits(b.carry_over_max_days ?? 0, '이월 한도')) : 0);
   const nickname = b.nickname ? String(b.nickname).trim().slice(0, 30) : ctx.user.nickname;
   const avatar = b.avatar ? String(b.avatar).slice(0, 40) : ctx.user.avatar;
 
@@ -282,8 +293,10 @@ on('PUT', '/api/settings', async (ctx) => {
   }
   const t = nowISO();
   await run(
-    'UPDATE leave_policies SET allow_negative = ?, exclude_holidays = ?, expiry_mode = ?, updated_at = ? WHERE user_id = ?',
-    allowNegative, excludeHolidays, expiryMode, t, userId
+    `UPDATE leave_policies SET allow_negative = ?, exclude_holidays = ?, expiry_mode = ?,
+      carryover_enabled = ?, carryover_max_units = ?, carryover_months = ?, updated_at = ?
+     WHERE user_id = ?`,
+    allowNegative, excludeHolidays, expiryMode, carryEnabled, carryMaxUnits, carryMonths, t, userId
   );
   await run('UPDATE users SET nickname = ?, avatar = ?, updated_at = ? WHERE id = ?', nickname, avatar, t, userId);
   if (b.password) await auth.setPassword(userId, b.password);

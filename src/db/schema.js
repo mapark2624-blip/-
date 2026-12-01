@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS leave_policies (
   expiry_mode TEXT NOT NULL DEFAULT 'anniversary',
   allow_negative INTEGER NOT NULL DEFAULT 1,
   exclude_holidays INTEGER NOT NULL DEFAULT 1,
+  -- 이월(미사용 연차 다음 해로 넘기기)
+  carryover_enabled INTEGER NOT NULL DEFAULT 0,
+  carryover_max_units INTEGER NOT NULL DEFAULT 0,   -- 0 = 한도 없음
+  carryover_months INTEGER NOT NULL DEFAULT 12,     -- 이월분 소멸까지 개월 수
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -87,6 +91,8 @@ CREATE TABLE IF NOT EXISTS leave_ledger (
   memo TEXT NOT NULL DEFAULT '',
   work_date TEXT,
   work_hours REAL,
+  -- 이월로 넘긴 수량 (원 발생건은 만료 상태로 남고, 이 수량만큼은 "만료"로 집계하지 않는다)
+  carried_units INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -284,3 +290,28 @@ export function splitStatements(sql) {
     .filter(Boolean)
     .map((s) => `${s};`);
 }
+
+/* 기존 DB에 뒤늦게 추가된 컬럼들 — ALTER TABLE 은 중복 시 실패하므로
+ * "duplicate column name" 오류만 무시하고 실행한다 (개발·라이브 모두 자동 반영). */
+export const COLUMN_PATCHES = [
+  "ALTER TABLE leave_policies ADD COLUMN carryover_enabled INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE leave_policies ADD COLUMN carryover_max_units INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE leave_policies ADD COLUMN carryover_months INTEGER NOT NULL DEFAULT 12",
+  "ALTER TABLE leave_ledger ADD COLUMN carried_units INTEGER NOT NULL DEFAULT 0",
+];
+
+/** 컬럼 패치를 순서대로 적용 (이미 있으면 건너뜀). 실패한 항목 수를 반환 */
+export async function applyColumnPatches(execOne) {
+  let failed = 0;
+  for (const stmt of COLUMN_PATCHES) {
+    try {
+      await execOne(stmt);
+    } catch (e) {
+      const msg = String(e?.message || '');
+      if (/duplicate column name|already exists/i.test(msg)) continue;
+      failed += 1;
+    }
+  }
+  return failed;
+}
+

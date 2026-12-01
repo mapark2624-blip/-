@@ -19,6 +19,10 @@ export const DEFAULT_POLICY = {
   expiry_mode: 'anniversary',
   allow_negative: 1,
   exclude_holidays: 1,
+  // 이월 기본값: 꺼짐 (필요한 사용자만 온보딩/설정에서 켠다)
+  carryover_enabled: 0,
+  carryover_max_units: 0,
+  carryover_months: 12,
 };
 
 /* ------------------------- 정책 / 기간 ------------------------- */
@@ -190,7 +194,85 @@ export async function runAutoAccrual(userId, asOf = todayISO(), opts = {}) {
 
 /** 로그인/대시보드 조회 시 미처리 자동 지급을 반영 (요청 단위 catch-up) */
 export async function catchUpAccrual(userId, asOf = todayISO()) {
-  return runAutoAccrual(userId, asOf);
+  const created = await runAutoAccrual(userId, asOf);
+  const carried = await runCarryOver(userId, asOf);
+  return [...created, ...carried];
+}
+
+/* ------------------------- 이월 (미사용 연차 다음 해로 넘기기) -------------------------
+ * 만료된 연차 발생건의 "남은 수량"을 새 발생건(source='carry')으로 옮겨 만료일만 연장한다.
+ * - 원 발생건은 만료 상태로 남고, 이월분이 새로 가용해지므로 이중 계산이 없다.
+ * - auto_key = 'carry:<원장id>' 유니크 인덱스로 중복 이월을 막는다 (idempotent).
+ * - carryover_max_units > 0 이면 만료연도별 이월 합계를 그 값으로 제한한다.
+ * - carryover_months = 0 이면 이월분은 만료되지 않는다.
+ */
+export async function runCarryOver(userId, asOf = todayISO()) {
+  const s = await ensureSettings(userId);
+  if (!Number(s.carryover_enabled)) return [];
+
+  const grants = await all(
+    "SELECT * FROM leave_ledger WHERE user_id = ? AND leave_type = 'annual' ORDER BY basis_date ASC, id ASC",
+    userId
+  );
+  const allocs = await all(
+    'SELECT a.ledger_id, a.units FROM leave_allocations a JOIN leave_usage u ON u.id = a.usage_id WHERE u.user_id = ?',
+    userId
+  );
+  const allocated = new Map();
+  for (const a of allocs) allocated.set(a.ledger_id, (allocated.get(a.ledger_id) || 0) + a.units);
+
+  const maxUnits = Math.max(0, Number(s.carryover_max_units) || 0); // 0 = 한도 없음
+  const months = Math.max(0, Number(s.carryover_months ?? 12));
+  // 이미 이월된 수량을 연도별로 집계 (한도 계산 기준)
+  const carriedByYear = new Map();
+  for (const g of grants) {
+    if (String(g.source) !== 'carry') continue;
+    const y = yearOf(g.basis_date);
+    carriedByYear.set(y, (carriedByYear.get(y) || 0) + g.amount_units);
+  }
+
+  const created = [];
+  for (const g of grants) {
+    if (!g.expires_on) continue;
+    if (String(g.source) === 'carry') continue;
+    if (diffDays(g.expires_on, asOf) <= 0) continue; // 아직 만료 전
+    const avail = g.amount_units - (allocated.get(g.id) || 0);
+    if (avail <= 0) continue;
+
+    const key = `carry:${g.id}`;
+    if (await get('SELECT id FROM leave_ledger WHERE user_id = ? AND auto_key = ?', userId, key)) continue;
+
+    const basis = addDays(g.expires_on, 1);
+    const boundaryYear = yearOf(basis);
+    let take = avail;
+    if (maxUnits > 0) {
+      const already = carriedByYear.get(boundaryYear) || 0;
+      take = Math.min(take, maxUnits - already);
+    }
+    if (take <= 0) continue;
+
+    const expires = months > 0 ? addDays(addMonths(basis, months), -1) : null;
+    const id = await insertGrant(userId, {
+      leave_type: 'annual',
+      source: 'carry',
+      auto_key: key,
+      basis_date: basis,
+      amount_units: take,
+      reason: `이월 (${g.basis_date} 발생분)`,
+      expires_on: expires,
+      memo: '',
+    });
+    if (id === null) continue; // 이미 이월됨
+    // 원 발생건에 이월 수량을 표시 → 만료 집계에서 제외 (이중 계산 방지)
+    await run(
+      'UPDATE leave_ledger SET carried_units = carried_units + ?, updated_at = ? WHERE id = ?',
+      take, nowISO(), g.id
+    );
+    carriedByYear.set(boundaryYear, (carriedByYear.get(boundaryYear) || 0) + take);
+    created.push({ id, basis_id: g.id, basis_date: basis, units: take, expires_on: expires });
+  }
+  if (created.length) await reallocateAll(userId);
+  return created;
 }
 
 /* ------------------------- 발생 등록 ------------------------- */
@@ -325,7 +407,10 @@ export async function computeBalances(userId, asOf = todayISO()) {
     const expired = g.expires_on ? diffDays(g.expires_on, asOf) > 0 : false;
     grantedByType[g.leave_type] += Math.max(g.amount_units, 0);
     if (expired) {
-      if (available > 0) expiredByType[g.leave_type] += available;
+      // 이월된 수량은 '소멸'이 아니라 다음 해로 넘어간 것이므로 만료 집계에서 제외
+      const carriedOut = Math.max(0, Number(g.carried_units) || 0);
+      const realExpired = Math.max(0, available - carriedOut);
+      if (realExpired > 0) expiredByType[g.leave_type] += realExpired;
     } else {
       byType[g.leave_type] += available;
     }
