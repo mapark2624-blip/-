@@ -47,7 +47,7 @@ async function renderForm(ctx, existing) {
       <div class="card">
         <div class="field">
           <label>사용할 휴가 종류</label>
-          <div class="choice-grid three" id="type-choice">
+          <div class="choice-grid three choice-stack" id="type-choice">
             ${['annual', 'comp', 'alt'].map((t) => `
               <button type="button" class="choice ${state.leave_type === t ? 'on' : ''}" data-type="${t}">
                 ${TYPE_FULL[t]}

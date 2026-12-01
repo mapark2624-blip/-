@@ -1,6 +1,6 @@
 // 앱 셸 — 상태, 라우터, 레이아웃, 네비게이션
 import { api, setUnauthorizedHandler } from './api.js';
-import { h, qs, toast, days, fmtDateW, relDay } from './ui.js';
+import { h, qs, toast, days, fmtDateW, relDay, modal } from './ui.js';
 
 export const store = {
   me: null,       // { user, settings, balances, next_accrual, unread, ... }
@@ -48,9 +48,12 @@ const NAV_SECTIONS = [
   },
 ];
 
-const BOTTOM_NAV = [
+/* 모바일 하단 탭 — 4개 탭 + 중앙 등록 버튼 */
+const BOTTOM_NAV_LEFT = [
   { path: '/', icon: '🏠', label: '홈' },
   { path: '/calendar', icon: '📅', label: '달력' },
+];
+const BOTTOM_NAV_RIGHT = [
   { path: '/friends', icon: '👥', label: '친구' },
   { path: '/ledger', icon: '🧾', label: '내역' },
 ];
@@ -111,6 +114,16 @@ export function shell(contentHtml) {
       </button>`).join('')}
   `).join('');
 
+  const tabLeft = BOTTOM_NAV_LEFT.map((it) => `
+    <button class="nav-tab ${isActive(path, it.path) ? 'active' : ''}" data-nav="${it.path}">
+      <span class="ico">${it.icon}</span><span>${it.label}</span>
+    </button>`).join('');
+  const tabRight = BOTTOM_NAV_RIGHT.map((it) => `
+    <button class="nav-tab ${isActive(path, it.path) ? 'active' : ''}" data-nav="${it.path}">
+      <span class="ico">${it.icon}</span><span>${it.label}</span>
+      ${it.path === '/friends' && me?.pending_requests ? '<span class="badge-count"></span>' : ''}
+    </button>`).join('');
+
   return `
   <div class="app-shell">
     <aside class="sidebar">
@@ -130,17 +143,51 @@ export function shell(contentHtml) {
         <div class="topbar-actions">
           <button class="icon-btn" data-nav="/notifications" aria-label="알림">🔔${me?.unread ? '<span class="dot"></span>' : ''}</button>
           <button class="icon-btn" data-nav="/settings" aria-label="설정">⚙️</button>
+          <button class="icon-btn menu-btn" data-menu aria-label="전체 메뉴">☰</button>
         </div>
       </header>
       <main class="page" id="page-root">${contentHtml}</main>
     </div>
   </div>
   <nav class="bottom-nav">
-    ${BOTTOM_NAV.map((it) => `<button class="${isActive(path, it.path) ? 'active' : ''}" data-nav="${it.path}">
-      <span class="ico">${it.icon}</span><span>${it.label}</span></button>`).join('')}
+    ${tabLeft}
+    <button class="nav-tab nav-fab" data-nav="/usage/new" aria-label="휴가 등록">
+      <span class="ico">＋</span><span class="lbl">등록</span>
+    </button>
+    ${tabRight}
   </nav>
   <button class="fab" data-nav="/usage/new"><span class="ico">＋</span> 휴가 등록</button>
   `;
+}
+
+/* 모바일 전체 메뉴 시트 */
+export function openMenuSheet() {
+  const me = store.me;
+  const path = location.pathname;
+  const sections = NAV_SECTIONS.map((sec) => `
+    <div class="menu-group">
+      <div class="menu-group-title">${sec.label}</div>
+      <div class="menu-grid">
+        ${sec.items.map((it) => `
+          <button class="menu-tile ${isActive(path, it.path) ? 'active' : ''}" data-nav="${it.path}">
+            <span class="ico">${it.icon}</span>
+            <span class="lb">${it.label}</span>
+            ${it.path === '/requests' && me?.pending_requests ? `<span class="cnt">${me.pending_requests}</span>` : ''}
+          </button>`).join('')}
+      </div>
+    </div>`).join('');
+
+  const m = modal({
+    title: '전체 메뉴',
+    body: `<div class="menu-user">
+      <span class="av">${me?.user?.avatar || '🌱'}</span>
+      <div class="grow" style="min-width:0">
+        <div class="bold truncate">${me?.user?.nickname || ''}</div>
+        <div class="tiny dim">총 ${me ? days(me.balances.total) : '0'}일 남음</div>
+      </div>
+    </div>${sections}`,
+  });
+  return m;
 }
 
 function isActive(current, target) {
@@ -229,9 +276,16 @@ function bindGlobalNav() {
   if (navBound) return;
   navBound = true;
   document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-menu]')) {
+      e.preventDefault();
+      openMenuSheet();
+      return;
+    }
     const el = e.target.closest('[data-nav]');
     if (!el) return;
     e.preventDefault();
+    const sheet = el.closest('.modal-backdrop');
+    if (sheet) sheet.remove();
     navigate(el.dataset.nav);
   });
   window.addEventListener('popstate', () => render());

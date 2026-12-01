@@ -211,28 +211,34 @@ export async function renderCompare(ctx) {
     ${friends.length ? `
       <section class="section">
         <div class="section-head"><h2>친구 비교</h2><span class="tiny dim">공개된 항목만 표시</span></div>
-        <div class="card flush" style="overflow-x:auto">
-          <table class="cmp-table">
-            <thead><tr><th>항목</th><th>나</th>${friends.map((f) => `<th>${esc(f.nickname)}</th>`).join('')}</tr></thead>
-            <tbody>
-              <tr><td><b>총잔여 휴가</b></td><td class="me">${days(b.total)}일</td>
-                ${friends.map((f) => `<td class="${f.total == null ? 'hidden-val' : ''}">${f.total == null ? '비공개' : `${days(f.total)}일`}</td>`).join('')}</tr>
-              <tr><td>연차</td><td class="me">${days(bd.annual)}일</td>
-                ${friends.map((f) => `<td class="${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.annual)}일` : '비공개'}</td>`).join('')}</tr>
-              <tr><td>보상휴가</td><td class="me">${days(bd.comp)}일</td>
-                ${friends.map((f) => `<td class="${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.comp)}일` : '비공개'}</td>`).join('')}</tr>
-              <tr><td>대체휴가</td><td class="me">${days(bd.alt)}일</td>
-                ${friends.map((f) => `<td class="${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.alt)}일` : '비공개'}</td>`).join('')}</tr>
-              <tr><td>올해 사용</td><td class="me">${days(b.usedThisYear)}일</td>
-                ${friends.map((f) => `<td class="${f.used_this_year == null ? 'hidden-val' : ''}">${f.used_this_year == null ? '비공개' : `${days(f.used_this_year)}일`}</td>`).join('')}</tr>
-              <tr><td>다음 휴가</td><td class="me">${ctx.store.me?.user ? ('' || '—') : ''}${
-                (() => { return '—'; })()}</td>
-                ${friends.map((f) => `<td class="${!f.next_vacation && !f.share.show_next_vacation ? 'hidden-val' : ''}">${
-                  f.next_vacation ? fmtDate(f.next_vacation.start_date) : (f.share.show_next_vacation ? '없음' : '비공개')}</td>`).join('')}</tr>
-              <tr><td>함께 쉴 수 있는 날</td><td class="me">—</td>
-                ${friends.map((f) => `<td>${f.together_dates?.length ? `${f.together_dates.length}일` : '없음'}</td>`).join('')}</tr>
-            </tbody>
-          </table>
+        <div class="cmp-cards">
+          ${friends.map((f) => `
+            <div class="card cmp-card">
+              <div class="top">
+                <span class="av">${esc(f.avatar || '🙂')}</span>
+                <div class="grow" style="min-width:0">
+                  <div class="nm truncate">${esc(f.nickname)}</div>
+                  <div class="tiny dim">${f.total == null ? '잔여 비공개' : `총 ${days(f.total)}일 남음`}</div>
+                </div>
+              </div>
+              <div class="rows">
+                <div class="cr"><span class="ck">총잔여 휴가</span>
+                  <span class="cv strong ${f.total == null ? 'hidden-val' : ''}">${f.total == null ? '비공개' : `${days(f.total)}일`}</span></div>
+                <div class="cr"><span class="ck">연차</span>
+                  <span class="cv ${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.annual)}일` : '비공개'}</span></div>
+                <div class="cr"><span class="ck">보상휴가</span>
+                  <span class="cv ${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.comp)}일` : '비공개'}</span></div>
+                <div class="cr"><span class="ck">대체휴가</span>
+                  <span class="cv ${!f.byType ? 'hidden-val' : ''}">${f.byType ? `${days(f.byType.alt)}일` : '비공개'}</span></div>
+                <div class="cr"><span class="ck">올해 사용</span>
+                  <span class="cv ${f.used_this_year == null ? 'hidden-val' : ''}">${f.used_this_year == null ? '비공개' : `${days(f.used_this_year)}일`}</span></div>
+                <div class="cr"><span class="ck">다음 휴가</span>
+                  <span class="cv ${!f.next_vacation && !f.share.show_next_vacation ? 'hidden-val' : ''}">${
+                    f.next_vacation ? fmtDate(f.next_vacation.start_date) : (f.share.show_next_vacation ? '없음' : '비공개')}</span></div>
+                <div class="cr"><span class="ck">함께 쉴 수 있는 날</span>
+                  <span class="cv ${f.together_dates?.length ? 'strong' : ''}">${f.together_dates?.length ? `${f.together_dates.length}일` : '없음'}</span></div>
+              </div>
+            </div>`).join('')}
         </div>
       </section>
 
