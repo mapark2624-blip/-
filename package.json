@@ -13,7 +13,9 @@
     "migrate:local": "wrangler d1 migrations apply yeoncha-db --local",
     "migrate:remote": "wrangler d1 migrations apply yeoncha-db --remote",
     "cf:dev": "wrangler dev --port 8787",
-    "cf:deploy": "wrangler deploy"
+    "cf:deploy": "wrangler deploy",
+    "test:mobile": "node tests/mobile.js",
+    "test:all": "node tests/run.js && node tests/api.js && node tests/mobile.js"
   },
   "engines": {
     "node": ">=22"

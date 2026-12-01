@@ -166,8 +166,12 @@ r = await call(null, 'GET', `/api/public/share/${shareToken}`);
 ok('비밀번호 없으면 거부', r.data.status === 'password_required');
 r = await call(null, 'POST', `/api/public/share/${shareToken}`, { password: '1234' });
 ok('비밀번호 입력 시 조회', r.data.ok === true);
-r = await call(jarA, 'DELETE', `/api/share-links/${r.data && 0}?`, undefined).catch(() => ({ status: 0 }));
-void r;
+// 발급한 링크를 실제로 폐기할 수 있는지 확인
+const linkId = (await call(jarA, 'GET', '/api/share-links')).data.links[0].id;
+r = await call(jarA, 'DELETE', `/api/share-links/${linkId}`);
+ok('읽기 전용 링크 폐기', r.status === 200 && r.data.ok);
+r = await call(null, 'GET', `/api/public/share/${shareToken}`);
+ok('폐기 후 링크 접근 차단', r.data.ok !== true);
 
 console.log('\n== 8. 로그아웃 ==');
 r = await call(jarA, 'POST', '/api/auth/logout');
