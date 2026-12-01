@@ -4,3 +4,7 @@ data/*.db-wal
 data/*.db-shm
 *.log
 .DS_Store
+
+# 스크린샷/캡처 도구 산출물
+shots/
+*.png

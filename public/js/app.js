@@ -267,4 +267,7 @@ export async function boot() {
 import { registerPages } from './pages/index.js';
 registerPages({ route, navigate, store, shell, refreshMe, render });
 
+/* ---------------- 앱 시작 ---------------- */
+boot();
+
 export { h, toast };
